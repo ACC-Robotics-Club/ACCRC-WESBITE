@@ -422,7 +422,7 @@ export default function TasksPanel({
                 <Button type="button" size="sm" variant="outline" loading={busy === 'reopen'} onClick={() => void handleDecision('reopen')}>Reopen (Pending)</Button>
                 <Button type="button" size="sm" variant="danger" loading={busy === 'cancel'} onClick={() => void handleDecision('cancel')}><XCircle size={13} /> Cancel Task</Button>
               </div>
-              <p className="mt-2 text-xs text-[#6b6258]">Admin can also set the status directly with the selector on the task list below after saving.</p>
+              <p className="mt-2 text-xs text-[#6b6258]">Task managers (admins and the shared task manager account) can use these actions. Every action is recorded in the activity history.</p>
             </div>
 
             <div>

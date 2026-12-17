@@ -45,9 +45,9 @@ function WorkspaceInner({ session }: { session: TaskMemberSession }) {
   const [submissionType, setSubmissionType] = useState('all');
   const [search, setSearch] = useState('');
 
-  const load = async () => {
+  const load = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       setManagerError(null);
       const [campaignList, postList, taskList, submissionList, activityList, settingsData] = await Promise.all([
@@ -233,7 +233,7 @@ function WorkspaceInner({ session }: { session: TaskMemberSession }) {
             activities={activities}
             settings={settings}
             actor={{ uid: session.user.uid, name: session.name }}
-            onRefresh={async () => { await load(); }}
+            onRefresh={async () => { await load(true); }}
           />
         </section>
       )}

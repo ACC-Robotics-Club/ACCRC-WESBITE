@@ -1,10 +1,11 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { KeyRound, RefreshCw, Search, UserPlus } from 'lucide-react';
+import { KeyRound, Mail, RefreshCw, Search, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Notice, inputClass, selectClass } from '@/components/tasks/TaskUI';
 import { auth } from '@/lib/firebaseAuth';
+import { emailShell, escapeHtml, sendClubEmail } from '@/lib/clubEmail';
 import { getTaskAccounts, type MemberRecord } from '@/lib/taskSystem';
 
 interface ProvisionResult {
@@ -32,6 +33,7 @@ export default function MemberDirectoryPanel({ members, onRefresh }: { members: 
   const [notice, setNotice] = useState<string | null>(null);
   const [results, setResults] = useState<ProvisionResult[]>([]);
   const [summary, setSummary] = useState<ProvisionResponse['summary'] | null>(null);
+  const [loginProgress, setLoginProgress] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -87,6 +89,74 @@ export default function MemberDirectoryPanel({ members, onRefresh }: { members: 
     }
   };
 
+  const handleEmailLogins = async () => {
+    const ids = selected.length ? selected : undefined;
+    const label = selected.length ? `${selected.length} selected member(s)` : `all ${members.length} accepted member(s)`;
+    if (!window.confirm(`Create a new random password for ${label} and email the login details to each member?\n\nThis replaces any old password for those members.`)) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    setResults([]);
+    setSummary(null);
+    try {
+      const user = auth?.currentUser;
+      if (!user) throw new Error('Admin session expired. Sign in again.');
+      const token = await user.getIdToken(true);
+      const response = await fetch('/api/tasks/members/credentials/', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberIds: ids }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        credentials?: Array<{ name: string; email: string; clubId: string; password: string }>;
+        failures?: Array<{ name: string; email: string; problem: string }>;
+      };
+      if (!response.ok || !data.credentials) throw new Error(data.error || `Request failed (${response.status}).`);
+
+      let sent = 0;
+      const mailProblems: string[] = [];
+      const total = data.credentials.length;
+      for (const item of data.credentials) {
+        const bodyHtml = `<p style="margin:0 0 12px;color:#17130f;font-size:15px;line-height:1.6">Hello ${escapeHtml(item.name)},</p>
+<p style="margin:0 0 12px;color:#17130f;font-size:15px;line-height:1.6">Your ACCRC / SKRC Task Management account is ready.</p>
+<table cellpadding="8" cellspacing="0" style="border:1px solid #cfc9bc;border-radius:8px;margin:0 0 12px;font-size:14px">
+<tr><td style="color:#6b6258">Login page</td><td><a href="https://www.accrcbd.com/member/login/" style="color:#c94030">www.accrcbd.com/member/login/</a></td></tr>
+<tr><td style="color:#6b6258">Email</td><td><strong>${escapeHtml(item.email)}</strong></td></tr>
+<tr><td style="color:#6b6258">Password</td><td><strong>${escapeHtml(item.password)}</strong></td></tr>
+${item.clubId ? `<tr><td style="color:#6b6258">Club ID</td><td>${escapeHtml(item.clubId)}</td></tr>` : ''}
+</table>
+<p style="margin:0 0 12px;color:#3a3530;font-size:14px;line-height:1.6">Keep this password private. You can change it with <strong>Forgot password</strong> on the login page.</p>`;
+        const result = await sendClubEmail({
+          toEmail: item.email,
+          toName: item.name,
+          subject: 'Your SKRC Task Management login details',
+          html: emailShell('SKRC TASK MANAGEMENT', 'Your member login', bodyHtml),
+        });
+        if (result.sent) sent += 1;
+        else mailProblems.push(`${item.email}: ${result.problem || 'email failed'}`);
+        setLoginProgress(`${sent + mailProblems.length}/${total}`);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+
+      const failedCreates = data.failures || [];
+      if (mailProblems.length || failedCreates.length) {
+        setError(
+          `Sent ${sent} of ${total} emails. ` +
+            [...mailProblems, ...failedCreates.map((f) => `${f.email}: ${f.problem}`)].join(' · '),
+        );
+      }
+      if (sent > 0) setNotice(`Sent ${sent} login email(s) from ${total} member login(s). Password list: share member-logins.csv only if you run the local script.`);
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error)?.message || 'Could not email member logins.');
+    } finally {
+      setBusy(false);
+      setLoginProgress(null);
+    }
+  };
+
   const handleRefreshAccounts = async () => {
     try {
       setBusy(true);
@@ -113,6 +183,9 @@ export default function MemberDirectoryPanel({ members, onRefresh }: { members: 
             <Button type="button" variant="secondary" size="sm" onClick={() => void handleRefreshAccounts()} disabled={busy}>
               <RefreshCw size={13} /> Refresh
             </Button>
+            <Button type="button" size="sm" variant="secondary" loading={busy && !loginProgress} disabled={busy || members.length === 0} onClick={() => void handleEmailLogins()}>
+              <Mail size={13} /> {loginProgress ? `Emailing ${loginProgress}` : selected.length ? `Email Login Details (${selected.length})` : 'Email Login Details to All'}
+            </Button>
             <Button type="button" size="sm" loading={busy} disabled={busy || members.length === 0} onClick={() => void handleProvision()}>
               <UserPlus size={13} /> {selected.length ? `Create Logins (${selected.length})` : 'Create Logins for All'}
             </Button>
@@ -120,7 +193,7 @@ export default function MemberDirectoryPanel({ members, onRefresh }: { members: 
         </div>
         <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-[#6b6258]">
           <KeyRound size={13} className="mt-0.5 shrink-0" />
-          Members sign in at /member/login/ with their registered email and the password sent to them by the admin. Use "Create Logins" to create a login for members who do not have one yet; they receive a Firebase email to set their own password.
+          Members sign in at /member/login/ with their registered email and a password. "Email Login Details" gives each selected member (or all member logins) a new random password and emails it to them from your browser. "Create Logins" creates a login for members without one and sends a Firebase email to set their own password.
         </p>
       </div>
 
