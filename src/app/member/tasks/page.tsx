@@ -161,7 +161,7 @@ function MemberTasksInner({ session }: { session: TaskMemberSession }) {
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-[#141210]">{readOnly ? 'All Team Tasks' : 'My Assigned Tasks'}</h1>
           <p className="mt-1 text-sm text-[#3a3530]">
             {readOnly
-              ? 'Shared viewer mode. You can see every task and submission read-only.'
+              ? 'Task manager account. See every task and submission here, or open Team Workspace to assign, edit and verify tasks.'
               : 'Open a task to read the instructions, mark it in progress, and submit your work.'}
           </p>
         </div>
@@ -170,7 +170,7 @@ function MemberTasksInner({ session }: { session: TaskMemberSession }) {
 
       {readOnly && (
         <Notice kind="info">
-          You are signed in with the shared task viewer account. You can view all tasks and the Team Workspace, but you cannot start, submit or review work. To submit your own task, sign in with your personal member login email.
+          You are signed in with the shared task manager account. To assign or reassign tasks, edit task details, request revisions or verify and approve work, open <strong>Team Workspace</strong> above. You cannot submit work as a member or open the admin portal.
         </Notice>
       )}
 
@@ -293,7 +293,7 @@ function MemberTasksInner({ session }: { session: TaskMemberSession }) {
             )}
 
             {readOnly && (
-              <Notice kind="info">Shared viewer account: this task is read-only. Sign in with the assigned member&apos;s personal login to submit work.</Notice>
+              <Notice kind="info">Shared task manager account: you can view this task here. To edit, reassign or verify it, open Team Workspace. To submit work as a member, sign in with the assigned member&apos;s login.</Notice>
             )}
 
             {canSubmit ? (

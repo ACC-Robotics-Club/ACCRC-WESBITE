@@ -78,7 +78,7 @@ An internal module inside this website for Facebook content schedules, working c
 - `/admin/committees/` — reusable working committees with responsibilities (Graphic Designer, Caption Writer, Facebook Page Manager, Content Reviewer, plus custom roles).
 - `/member/login/` — member sign-in using Firebase Authentication email + password (same Firebase project).
 - `/member/tasks/` — member's own tasks, instructions, status, submissions and revision history.
-- `/member/workspace/` — shared read-only SKRC Team Workspace with filters and submission previews.
+- `/member/workspace/` — shared read-only SKRC Team Workspace with filters and submission previews. For the shared task manager account (`task@accrcbd.com`) it also shows the **Task Manager** panel to assign, reassign, edit and verify tasks.
 
 ### New Firestore collections
 
@@ -142,6 +142,10 @@ Task emails reuse the existing EmailJS service/template/public key in `src/lib/c
 
 Deploy the updated Firestore rules again after this change (`fixedDatePosts` rule added).
 
-### Shared read-only task viewer account
+### Shared task manager account
 
-A shared Firebase Authentication account with the email `task@accrcbd.com` (created in the Firebase console) can sign in at `/member/login/` to view all tasks and the Team Workspace read-only. The email allowlist is in `src/lib/taskCore.ts`, `firestore.rules` and `storage.rules` (keep all three in sync if the email changes). It cannot start, submit, edit or review work — personal member logins (from Member Directory) are still used for submissions. The password is never stored in the code. Deploy both rules files after this change.
+A shared Firebase Authentication account with the email `task@accrcbd.com` (created in the Firebase console) signs in at `/member/login/` with email and password. It can preview and see every task and submission, assign or reassign tasks, edit task details, request revisions, approve or complete work, and correct submissions from **Team Workspace → Task Manager**. It cannot open the admin portal (its Firebase account has no admin claim), cannot create member logins, and cannot submit work as a member. The email allowlist is in `src/lib/taskCore.ts`, `firestore.rules` and `storage.rules` (keep all three in sync if the email changes). The password is never stored in the code. Publish the updated `firestore.rules` so the shared account can write tasks, submissions and activity records.
+
+### Task report CSV
+
+Run `node scripts/export-tasks-report.mjs` (uses `FIREBASE_SERVICE_ACCOUNT` from `.env.local`) to write `tasks-report.csv`: every task, who it is assigned to, deadline, status, whether work was submitted, the latest Drive link/caption and feedback. The file is gitignored because it lists member emails.

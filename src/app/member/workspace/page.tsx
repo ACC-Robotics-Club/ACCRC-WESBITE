@@ -2,27 +2,37 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Eye, Filter, RefreshCw, Search } from 'lucide-react';
-import MemberGuard from '@/components/tasks/MemberGuard';
+import MemberGuard, { type TaskMemberSession } from '@/components/tasks/MemberGuard';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, Notice, StatusPill, inputClass, selectClass } from '@/components/tasks/TaskUI';
 import SubmissionItem from '@/components/tasks/SubmissionItem';
+import TasksPanel from '@/components/tasks/admin/TasksPanel';
 import {
   getCampaigns,
   getPosts,
   getSubmissions,
+  getTaskActivities,
+  getTaskSettings,
   getTasks,
   type Campaign,
   type FacebookPost,
+  type MemberRecord,
   type Submission,
   type Task,
+  type TaskActivity,
+  type TaskSettings,
 } from '@/lib/taskSystem';
-import { TASK_STATUSES, formatDate, formatDateTime, toDateInput } from '@/lib/taskCore';
+import { DEFAULT_TASK_SETTINGS, TASK_STATUSES, formatDate, formatDateTime, toDateInput } from '@/lib/taskCore';
 
-function WorkspaceInner() {
+function WorkspaceInner({ session }: { session: TaskMemberSession }) {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [posts, setPosts] = useState<FacebookPost[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [activities, setActivities] = useState<TaskActivity[]>([]);
+  const [settings, setSettings] = useState<TaskSettings>({ ...DEFAULT_TASK_SETTINGS });
+  const [members, setMembers] = useState<MemberRecord[]>([]);
+  const [managerError, setManagerError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,16 +49,32 @@ function WorkspaceInner() {
     try {
       setLoading(true);
       setError(null);
-      const [campaignList, postList, taskList, submissionList] = await Promise.all([
+      setManagerError(null);
+      const [campaignList, postList, taskList, submissionList, activityList, settingsData] = await Promise.all([
         getCampaigns(),
         getPosts(),
         getTasks(),
         getSubmissions(),
+        getTaskActivities().catch(() => [] as TaskActivity[]),
+        getTaskSettings().catch(() => ({ ...DEFAULT_TASK_SETTINGS })),
       ]);
       setCampaigns(campaignList);
       setPosts(postList);
       setTasks(taskList);
       setSubmissions(submissionList);
+      setActivities(activityList);
+      setSettings(settingsData);
+      if (session.sharedViewer) {
+        try {
+          const token = await session.user.getIdToken();
+          const response = await fetch('/api/tasks/directory/', { headers: { Authorization: `Bearer ${token}` } });
+          const data = (await response.json().catch(() => ({}))) as { members?: MemberRecord[]; error?: string };
+          if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
+          setMembers(data.members || []);
+        } catch (directoryError) {
+          setManagerError((directoryError as Error)?.message || 'Could not load the member directory for task assignment.');
+        }
+      }
     } catch (err) {
       setError((err as Error)?.message || 'Could not load the team workspace.');
     } finally {
@@ -181,13 +207,36 @@ function WorkspaceInner() {
           <p className="font-mono text-xs uppercase tracking-widest text-[#c94030]">Shared Team Area</p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-[#141210]">SKRC Team Workspace</h1>
           <p className="mt-1 max-w-2xl text-sm text-[#3a3530]">
-            View every campaign, post, assigned task and submitted work. This workspace is read-only for members so nobody can change another member&apos;s work.
+            {session.sharedViewer
+              ? 'Task manager account. You can preview every task and submission, assign or reassign tasks, correct task details and verify submitted work below. Other members only see this area read-only.'
+              : "View every campaign, post, assigned task and submitted work. This workspace is read-only for members so nobody can change another member's work."}
           </p>
         </div>
         <Button type="button" variant="secondary" onClick={() => void load()}><RefreshCw size={14} /> Refresh</Button>
       </div>
 
       {error && <Notice kind="error">{error}</Notice>}
+      {managerError && <Notice kind="error">{managerError}</Notice>}
+
+      {session.sharedViewer && !loading && (
+        <section className="rounded border border-[#c94030]/40 bg-[#ede7da] p-4">
+          <h2 className="mb-1 text-lg font-bold text-[#141210]">Task Manager</h2>
+          <p className="mb-3 text-xs leading-relaxed text-[#3a3530]">
+            Assign tasks to any member, edit task details and deadlines, request revisions, approve or complete work, and send assignment emails. This account cannot open the admin portal or change member logins.
+          </p>
+          <TasksPanel
+            tasks={tasks}
+            members={members}
+            campaigns={campaigns}
+            posts={posts}
+            submissions={submissions}
+            activities={activities}
+            settings={settings}
+            actor={{ uid: session.user.uid, name: session.name }}
+            onRefresh={async () => { await load(); }}
+          />
+        </section>
+      )}
 
       <section className="rounded border border-[#cfc9bc] bg-[#ede7da] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -312,5 +361,5 @@ function WorkspaceInner() {
 }
 
 export default function WorkspacePage() {
-  return <MemberGuard>{() => <WorkspaceInner />}</MemberGuard>;
+  return <MemberGuard>{(session) => <WorkspaceInner session={session} />}</MemberGuard>;
 }

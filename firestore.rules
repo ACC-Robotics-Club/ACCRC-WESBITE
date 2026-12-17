@@ -202,14 +202,21 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/taskAccounts/$(request.auth.uid));
     }
 
-    // Shared read-only viewer account created in Firebase Authentication
-    // (task@accrcbd.com). It can read tasks/submissions but cannot write them.
+    // Shared task manager account created in Firebase Authentication
+    // (task@accrcbd.com). It can view, assign, edit and verify tasks and
+    // submissions inside the member task area, but it has no admin portal
+    // access (admin claim stays false) and cannot create member logins.
     function isSharedTaskViewer() {
       return request.auth != null && request.auth.token.email == 'task@accrcbd.com';
     }
 
+    // Full task-management powers: admins and the shared task manager account.
+    function isTaskManager() {
+      return isAdmin() || isSharedTaskViewer();
+    }
+
     function isTaskUser() {
-      return isAdmin() || isTaskMember() || isSharedTaskViewer();
+      return isTaskManager() || isTaskMember();
     }
 
     // Member ID saved in the caller's taskAccounts link. Used so ID-only logins
@@ -268,65 +275,66 @@ service cloud.firestore {
 
     match /taskSettings/{settingId} {
       allow read: if isTaskUser();
-      allow write: if isAdmin();
+      allow write: if isTaskManager();
     }
 
     match /campaigns/{campaignId} {
       allow read: if isTaskUser();
-      allow write: if isAdmin();
+      allow write: if isTaskManager();
     }
 
     match /facebookPosts/{postId} {
       allow read: if isTaskUser();
-      allow write: if isAdmin();
+      allow write: if isTaskManager();
     }
 
     match /fixedDatePosts/{templateId} {
       allow read: if isTaskUser();
-      allow write: if isAdmin();
+      allow write: if isTaskManager();
     }
 
     match /committees/{committeeId} {
       allow read: if isTaskUser();
-      allow write: if isAdmin();
+      allow write: if isTaskManager();
     }
 
     match /committeeAssignments/{assignmentId} {
       allow read: if isTaskUser();
-      allow write: if isAdmin();
+      allow write: if isTaskManager();
     }
 
-    // Shared read for all authorized members. Admins manage everything.
+    // Shared read for all authorized members. Task managers (admins and the
+    // shared task@accrcbd.com account) manage everything.
     // Assigned members may only move their own task to In Progress / Submitted.
     match /tasks/{taskId} {
       allow read: if isTaskUser();
-      allow create, delete: if isAdmin();
-      allow update: if isAdmin() || memberTaskUpdate();
+      allow create, delete: if isTaskManager();
+      allow update: if isTaskManager() || memberTaskUpdate();
     }
 
-    // Submissions are immutable history: members create their own, never edit
-    // or delete. All authorized members can read/preview them.
+    // Submissions are immutable history for members: they create their own,
+    // never edit or delete. Task managers can correct or remove them.
     match /taskSubmissions/{submissionId} {
       allow read: if isTaskUser();
-      allow create: if isAdmin() || (ownsTask(request.resource.data.taskId, request.resource.data.memberUid) && validSubmission(request.resource.data));
-      allow update, delete: if isAdmin();
+      allow create: if isTaskManager() || (ownsTask(request.resource.data.taskId, request.resource.data.memberUid) && validSubmission(request.resource.data));
+      allow update, delete: if isTaskManager();
     }
 
     match /taskActivities/{activityId} {
       allow read: if isTaskUser();
-      allow create: if isAdmin() || (isTaskMember() &&
+      allow create: if isTaskManager() || (isTaskMember() &&
         request.resource.data.actorUid == request.auth.uid &&
         request.resource.data.keys().hasOnly(['taskId', 'campaignId', 'postId', 'action', 'actorUid', 'actorName', 'details', 'createdAt']) &&
         request.resource.data.createdAt is timestamp);
-      allow update, delete: if isAdmin();
+      allow update, delete: if isTaskManager();
     }
 
     match /notifications/{notificationId} {
-      allow read: if isAdmin() || (isTaskMember() &&
+      allow read: if isTaskManager() || (isTaskMember() &&
         (resource.data.recipientUid == request.auth.uid || resource.data.recipientUid == 'admin'));
-      allow create: if isAdmin() || (isTaskMember() &&
+      allow create: if isTaskManager() || (isTaskMember() &&
         (request.resource.data.recipientUid == 'admin' || request.resource.data.recipientUid == request.auth.uid));
-      allow update, delete: if isAdmin();
+      allow update, delete: if isTaskManager();
     }
 
     // Legacy data and counters can contain private information.

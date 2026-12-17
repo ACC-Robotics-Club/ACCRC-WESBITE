@@ -49,3 +49,4 @@ lint-results.txt
 
 # local member login export (contains passwords)
 /member-logins.csv
+/tasks-report.csv

@@ -13,7 +13,7 @@ import { isSharedTaskViewer } from '@/lib/taskCore';
 export interface TaskMemberSession {
   user: User;
   isAdmin: boolean;
-  /** Shared read-only account (e.g. task@accrcbd.com) that can view all team work. */
+  /** Shared task manager account (e.g. task@accrcbd.com): full task powers, no admin portal. */
   sharedViewer: boolean;
   memberId: string;
   name: string;
@@ -140,7 +140,7 @@ export default function MemberGuard({ children }: { children: (session: TaskMemb
           isAdmin,
           sharedViewer,
           memberId: account?.memberId ? String(account.memberId) : '',
-          name: sharedViewer && !account ? 'Shared Task Viewer' : account?.name ? String(account.name) : user.displayName || user.email || 'SKRC Member',
+          name: sharedViewer && !account ? 'Shared Task Manager' : account?.name ? String(account.name) : user.displayName || user.email || 'SKRC Member',
           email: user.email || '',
           clubId: account?.clubId ? String(account.clubId) : '',
         });
