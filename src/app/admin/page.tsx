@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowUpRight, CalendarDays, Flame, Newspaper, Trophy, UserCheck, UsersRound } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, Flame, ListChecks, Newspaper, Trophy, UserCheck, UsersRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import AdminGuard from '@/components/admin/AdminGuard';
 import { getAllEvents, getApplications, getFestConfig, getRegistrations, type Application, type Registration } from '@/lib/firestore';
@@ -17,6 +17,18 @@ interface HubStats {
 const isPending = (record: Application | Registration) => (record.status ?? 'pending') === 'pending';
 
 const portals = [
+  {
+    name: 'Task Management',
+    description: 'Upload Facebook content schedules, assign tasks to working committees, review submissions, and track progress.',
+    href: '/admin/tasks/',
+    icon: ListChecks,
+  },
+  {
+    name: 'Working Committees',
+    description: 'Create reusable SKRC committees from the member directory and assign graphic, caption, page and review roles.',
+    href: '/admin/committees/',
+    icon: UsersRound,
+  },
   {
     name: 'Events',
     description: 'Create events, publish them to the site, open or close registration, and see who signed up.',

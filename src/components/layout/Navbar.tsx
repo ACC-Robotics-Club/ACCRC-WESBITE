@@ -16,6 +16,7 @@ const navLinks = [
   { href: "/panels/", label: "PANELS" },
   { href: "/social/", label: "POSTS" },
   { href: "/news/", label: "UPDATES" },
+  { href: "/member/tasks/", label: "TASK MANAGEMENT" },
 ];
 
 export function Navbar({

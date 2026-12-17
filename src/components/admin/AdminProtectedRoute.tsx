@@ -7,7 +7,7 @@ import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { auth, adminSessionReady } from '@/lib/firebaseAuth';
 import { adminCheckFailedMessage, isApprovedAdmin, NOT_APPROVED_MESSAGE } from '@/lib/adminAccess';
 import { ErrorScreen } from '@/components/ErrorScreen';
-import { Loader2, LogOut, Flame, Calendar, Trophy, Newspaper, Users, ShieldCheck, LayoutDashboard } from 'lucide-react';
+import { Loader2, LogOut, Flame, Calendar, Trophy, Newspaper, Users, ShieldCheck, LayoutDashboard, ListChecks, UsersRound } from 'lucide-react';
 
 interface AdminProtectedRouteProps {
   children: React.ReactNode;
@@ -21,6 +21,8 @@ const adminNavLinks = [
   { href: '/admin/portal', label: 'Applications', icon: Users },
   { href: '/admin/achievements', label: 'Achievements', icon: Trophy },
   { href: '/admin/news', label: 'News', icon: Newspaper },
+  { href: '/admin/tasks', label: 'Task Management', icon: ListChecks },
+  { href: '/admin/committees', label: 'Committees', icon: UsersRound },
 ];
 
 export function AdminHeader({ user }: { user: User | null }) {

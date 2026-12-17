@@ -67,3 +67,81 @@ The repository is configured as a static export (`output: "export"`). In Cloudfl
 Add the Firebase `NEXT_PUBLIC_*` values to both Preview and Production environments. Add the optional Facebook variables above as encrypted variables. Cloudflare deploys the `functions/` directory alongside `out/`, keeping the Facebook token server-side.
 
 After the first deploy, verify a membership submission, the three portal toggles, a manually added event, and the Facebook timeline in a preview deployment.
+
+## SKRC Task Management System
+
+An internal module inside this website for Facebook content schedules, working committees, automatic task assignment, EmailJS notifications and member submissions. It reuses the existing Firebase project, admin authentication, member records and EmailJS sender.
+
+### Routes
+
+- `/admin/tasks/` — admin dashboard: overview, upload schedule (AI extraction preview), campaigns, tasks/reviews, member directory logins, settings.
+- `/admin/committees/` — reusable working committees with responsibilities (Graphic Designer, Caption Writer, Facebook Page Manager, Content Reviewer, plus custom roles).
+- `/member/login/` — member sign-in using Firebase Authentication email + password (same Firebase project).
+- `/member/tasks/` — member's own tasks, instructions, status, submissions and revision history.
+- `/member/workspace/` — shared read-only SKRC Team Workspace with filters and submission previews.
+
+### New Firestore collections
+
+`taskAccounts`, `taskSettings`, `campaigns`, `facebookPosts`, `committees`, `committeeAssignments`, `tasks`, `taskSubmissions`, `taskActivities`, `notifications`. Existing collections are not renamed or overwritten.
+
+### Deployment (Vercel)
+
+The site now runs as a normal Next.js server on Vercel so the API routes exist:
+
+- `/api/tasks/extract/` — admin-only AI schedule reader (PDF, DOCX, XLSX, CSV, TXT).
+- `/api/tasks/cron/` — daily Vercel Cron (see `vercel.json`) that creates due tasks two days before publication, sends reminders, and prevents duplicates. Admin can also press "Run Scheduler Now".
+- `/api/tasks/members/` — admin-only creation/linking of Firebase Auth logins for existing members.
+
+Set these environment variables in Vercel (Production and Preview):
+
+```text
+OPENROUTER_API_KEY=...            # required for AI schedule extraction
+OPENROUTER_API_KEY_2=...          # optional fallback key
+OPENROUTER_MODEL=openai/gpt-4o-mini
+FIREBASE_SERVICE_ACCOUNT={...}    # required for cron scheduling + member logins
+CRON_SECRET=...                   # recommended; protects /api/tasks/cron/
+EMAILJS_PRIVATE_KEY=...           # optional; lets the server send EmailJS during cron runs
+NEXT_PUBLIC_SITE_URL=https://accrcbd.vercel.app
+```
+
+**Important:** the OpenRouter account must have credits. Free/zero-credit accounts get HTTP 402 from OpenRouter, and the upload screen will show "no remaining credits". Add credits at openrouter.ai/settings/credits or set `OPENROUTER_MODEL` to a free model.
+
+For Cloudflare Pages static hosting, set `STATIC_EXPORT=1` in the build command. The task API routes only run on Vercel (or another Node host).
+
+### Deploy rules first
+
+Publish `firestore.rules` in the Firebase console (Firestore Database → Rules), or run:
+
+```bash
+firebase deploy --only firestore:rules --project <firebase-project-id>
+```
+
+The Firestore rules add `taskAccounts`-based member access, member-only task status/submission writes, and admin-only management.
+
+**Members submit work by Google Drive link + caption text (no Firebase Storage needed).** The member task page has no file upload box. Members upload the file to their Google Drive, set access to “Anyone with the link can view”, and paste the link. This saves only to Firestore (`taskSubmissions`), so it works on the free Spark plan.
+
+Firebase Cloud Storage is blocked on the Spark plan for new projects. `storage.rules` is only needed if you upgrade to Blaze and want direct file uploads again (`firebase deploy --only storage --project <firebase-project-id>`).
+
+### Member logins
+
+Existing members are read from `registrations` (`type == "membership"`, rejected ones excluded) — no profiles are duplicated. In **Admin → Task Management → Member Directory**, press **Create Logins for All** (or select members). The server creates a Firebase Auth account for each registered email, links `taskAccounts/{uid}`, and sends a Firebase password-set email. Members sign in at `/member/login/`.
+
+**College ID sign-in (no password or email asked from members):** at `/member/login/`, students enter only their **College ID**, roll number or **Club ID**. `POST /api/tasks/login/` finds the member in `taskAccounts`, or in the membership records (`registrations`) by `collegeId` / `rollNumber` / `clubId`, creates the Firebase Auth account and `taskAccounts` link automatically on first sign-in, and returns a short-lived Firebase custom token. The browser exchanges it for a normal member session. The shared viewer account (`task@accrcbd.com`) and admins still use the separate "Sign in with email" option. College ID sign-in needs `FIREBASE_SERVICE_ACCOUNT` in Vercel. Anyone who knows a member's ID can enter that member's task area, so treat College IDs as private within the club.
+
+### EmailJS notes
+
+Task emails reuse the existing EmailJS service/template/public key in `src/lib/clubEmail.ts` and are sent from the admin/member browser, so assignment, reassignment, revision, approval and completion emails work without extra keys. The server cron can send emails only when `EMAILJS_PRIVATE_KEY` is set; otherwise those emails are recorded as `pending_dispatch` and the admin dashboard shows a **Send Queued Emails** button.
+
+### Fixed-date posts (automatic every year)
+
+**Admin → Task Management → Fixed Dates** stores recurring templates (month/day, category, responsibility, default member, instructions) in the new `fixedDatePosts` collection.
+
+- **Load Demo Templates** adds the June–December 2025 poster schedule (World Environment Day, Eid Ul Adha, Goodluck HSC 25, Arduino posters, July Revolution, Victory Day, etc.) plus 2026 fixed occasions (Founder birthday Feb 23, Independence Day Mar 26, Pohela Boishakh Apr 14, May Day May 1, Armed Forces Day Nov 21, Martyred Intellectual Day Dec 14, Victory Day Dec 16, ACCRC Anniversary Oct 21). Historical assignee names are matched to the existing member directory; unmatched names stay in the template note and the post is created without a task until a member is assigned.
+- **Generate Year Now** creates one campaign `Fixed-Date Posts {year}`, one post per active template, linked task(s), and sends assignment emails. Set year **2025** to reproduce the demo sheet as a working demo.
+- **Automatic yearly scheduling:** the daily scheduler (`/api/tasks/cron/` plus the admin dashboard backup) creates each active template's post/task when the preparation date arrives (`publication date − preparationDays`). Deterministic IDs (`fixed_post_{templateId}_{year}` and `fixed_campaign_{year}`) prevent duplicates. Unassigned templates create the post only.
+
+Deploy the updated Firestore rules again after this change (`fixedDatePosts` rule added).
+
+### Shared read-only task viewer account
+
+A shared Firebase Authentication account with the email `task@accrcbd.com` (created in the Firebase console) can sign in at `/member/login/` to view all tasks and the Team Workspace read-only. The email allowlist is in `src/lib/taskCore.ts`, `firestore.rules` and `storage.rules` (keep all three in sync if the email changes). It cannot start, submit, edit or review work — personal member logins (from Member Directory) are still used for submissions. The password is never stored in the code. Deploy both rules files after this change.

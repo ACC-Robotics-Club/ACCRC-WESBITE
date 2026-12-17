@@ -6,7 +6,42 @@ service firebase.storage {
       return request.auth != null && request.auth.token.admin == true;
     }
 
-    // Team submissions and all other uploads may contain private data.
+    // A linked SKRC member: taskAccounts/{uid} is created only by the admin /
+    // server provisioning endpoint.
+    function isTaskMember() {
+      return request.auth != null &&
+        firestore.exists(/databases/(default)/documents/taskAccounts/$(request.auth.uid));
+    }
+
+    // Shared read-only viewer account (task@accrcbd.com): can preview shared
+    // submissions, but cannot upload or change files.
+    function isSharedTaskViewer() {
+      return request.auth != null && request.auth.token.email == 'task@accrcbd.com';
+    }
+
+    function isTaskUser() {
+      return isAdmin() || isTaskMember() || isSharedTaskViewer();
+    }
+
+    function allowedType() {
+      return request.resource.contentType.matches(
+        'application/pdf|image/png|image/jpeg|image/webp|application/vnd.openxmlformats-officedocument.wordprocessingml.document|application/vnd.openxmlformats-officedocument.spreadsheetml.sheet|text/plain'
+      );
+    }
+
+    // Task submission uploads: any authorized member can read/preview (team
+    // workspace). Only the owning member (own uid folder) or an admin can add
+    // a file. Files can never be overwritten by members.
+    match /taskSubmissions/{taskId}/{memberUid}/{fileName} {
+      allow read: if isTaskUser();
+      allow create: if (isAdmin() || isTaskMember()) &&
+        request.resource.size < 25 * 1024 * 1024 &&
+        allowedType() &&
+        (isAdmin() || memberUid == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    // Other uploads (e.g. rules PDFs) stay admin-only.
     match /{allPaths=**} {
       allow read, write: if isAdmin();
     }

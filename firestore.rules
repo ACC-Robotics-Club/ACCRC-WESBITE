@@ -194,6 +194,131 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // ─── SKRC Task Management System ───
+    // Only existing SKRC members linked in taskAccounts (created by the admin
+    // or the server provisioning endpoint) and admins can use this module.
+    function isTaskMember() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/taskAccounts/$(request.auth.uid));
+    }
+
+    // Shared read-only viewer account created in Firebase Authentication
+    // (task@accrcbd.com). It can read tasks/submissions but cannot write them.
+    function isSharedTaskViewer() {
+      return request.auth != null && request.auth.token.email == 'task@accrcbd.com';
+    }
+
+    function isTaskUser() {
+      return isAdmin() || isTaskMember() || isSharedTaskViewer();
+    }
+
+    function ownsTask(taskId, memberUid) {
+      return isTaskMember() && request.auth.uid == memberUid &&
+        exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+        (get(/databases/$(database)/documents/tasks/$(taskId)).data.assignedMemberUid == request.auth.uid ||
+         get(/databases/$(database)/documents/tasks/$(taskId)).data.assignedMemberEmail == request.auth.token.email);
+    }
+
+    function memberTaskUpdate() {
+      return isTaskMember() &&
+        (resource.data.assignedMemberUid == request.auth.uid ||
+         resource.data.assignedMemberEmail == request.auth.token.email) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          ['status', 'updatedAt', 'startedAt', 'lastSubmittedAt', 'submissionCount']
+        ) &&
+        request.resource.data.status in ['in_progress', 'submitted'] &&
+        resource.data.status in ['pending', 'in_progress', 'revision_requested', 'submitted', 'under_review'];
+    }
+
+    function validSubmission(data) {
+      return data.keys().hasOnly([
+          'taskId', 'campaignId', 'postId', 'memberUid', 'memberId', 'memberName',
+          'submissionType', 'fileName', 'fileUrl', 'storagePath', 'driveUrl',
+          'captionText', 'comments', 'version', 'createdAt'
+        ]) &&
+        data.taskId is string && data.campaignId is string && data.postId is string &&
+        data.memberName is string && data.memberName.size() <= 120 &&
+        data.submissionType in ['file', 'drive', 'caption', 'mixed'] &&
+        data.fileName is string && data.fileName.size() <= 255 &&
+        data.fileUrl is string && data.fileUrl.size() <= 2048 &&
+        data.storagePath is string && data.storagePath.size() <= 512 &&
+        data.driveUrl is string && data.driveUrl.size() <= 2048 &&
+        (data.driveUrl == '' || data.driveUrl.matches('^https://[^\\s]+$')) &&
+        data.captionText is string && data.captionText.size() <= 10000 &&
+        data.comments is string && data.comments.size() <= 2000 &&
+        data.version is number && data.version >= 1 && data.version <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    // Admin-provisioned member accounts (uid -> member mapping).
+    match /taskAccounts/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    match /taskSettings/{settingId} {
+      allow read: if isTaskUser();
+      allow write: if isAdmin();
+    }
+
+    match /campaigns/{campaignId} {
+      allow read: if isTaskUser();
+      allow write: if isAdmin();
+    }
+
+    match /facebookPosts/{postId} {
+      allow read: if isTaskUser();
+      allow write: if isAdmin();
+    }
+
+    match /fixedDatePosts/{templateId} {
+      allow read: if isTaskUser();
+      allow write: if isAdmin();
+    }
+
+    match /committees/{committeeId} {
+      allow read: if isTaskUser();
+      allow write: if isAdmin();
+    }
+
+    match /committeeAssignments/{assignmentId} {
+      allow read: if isTaskUser();
+      allow write: if isAdmin();
+    }
+
+    // Shared read for all authorized members. Admins manage everything.
+    // Assigned members may only move their own task to In Progress / Submitted.
+    match /tasks/{taskId} {
+      allow read: if isTaskUser();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || memberTaskUpdate();
+    }
+
+    // Submissions are immutable history: members create their own, never edit
+    // or delete. All authorized members can read/preview them.
+    match /taskSubmissions/{submissionId} {
+      allow read: if isTaskUser();
+      allow create: if isAdmin() || (ownsTask(request.resource.data.taskId, request.resource.data.memberUid) && validSubmission(request.resource.data));
+      allow update, delete: if isAdmin();
+    }
+
+    match /taskActivities/{activityId} {
+      allow read: if isTaskUser();
+      allow create: if isAdmin() || (isTaskMember() &&
+        request.resource.data.actorUid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['taskId', 'campaignId', 'postId', 'action', 'actorUid', 'actorName', 'details', 'createdAt']) &&
+        request.resource.data.createdAt is timestamp);
+      allow update, delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isAdmin() || (isTaskMember() &&
+        (resource.data.recipientUid == request.auth.uid || resource.data.recipientUid == 'admin'));
+      allow create: if isAdmin() || (isTaskMember() &&
+        (request.resource.data.recipientUid == 'admin' || request.resource.data.recipientUid == request.auth.uid));
+      allow update, delete: if isAdmin();
+    }
+
     // Legacy data and counters can contain private information.
     match /fest_registrations/{registrationId} {
       allow read, write: if isAdmin();
