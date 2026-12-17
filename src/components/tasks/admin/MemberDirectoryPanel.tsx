@@ -1,11 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { KeyRound, RefreshCw, Search, UserPlus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Check, KeyRound, RefreshCw, Search, ShieldCheck, Trash2, UserPlus, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Notice, inputClass, selectClass } from '@/components/tasks/TaskUI';
 import { auth } from '@/lib/firebaseAuth';
-import { getTaskAccounts, type MemberRecord } from '@/lib/taskSystem';
+import { getTaskAccounts, getTaskDevices, setTaskDeviceStatus, deleteTaskDevice, type MemberRecord, type TaskDevice } from '@/lib/taskSystem';
 
 interface ProvisionResult {
   memberId: string;
@@ -32,6 +32,10 @@ export default function MemberDirectoryPanel({ members, onRefresh }: { members: 
   const [notice, setNotice] = useState<string | null>(null);
   const [results, setResults] = useState<ProvisionResult[]>([]);
   const [summary, setSummary] = useState<ProvisionResponse['summary'] | null>(null);
+  const [devices, setDevices] = useState<TaskDevice[]>([]);
+  const [devicesLoading, setDevicesLoading] = useState(true);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [busyDevice, setBusyDevice] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -97,7 +101,57 @@ export default function MemberDirectoryPanel({ members, onRefresh }: { members: 
     }
   };
 
+  const loadDevices = async () => {
+    try {
+      setDevicesLoading(true);
+      setDeviceError(null);
+      setDevices(await getTaskDevices());
+    } catch (err) {
+      setDeviceError((err as Error)?.message || 'Could not load device approvals. Publish the latest Firestore rules and try again.');
+    } finally {
+      setDevicesLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadDevices();
+  }, []);
+
+  const handleDeviceStatus = async (device: TaskDevice, status: TaskDevice['status']) => {
+    setBusyDevice(device.id);
+    setDeviceError(null);
+    try {
+      await setTaskDeviceStatus(device.id, status);
+      await loadDevices();
+    } catch (err) {
+      setDeviceError((err as Error)?.message || 'Could not update this device. Check the Firestore rules.');
+    } finally {
+      setBusyDevice(null);
+    }
+  };
+
+  const handleDeviceDelete = async (device: TaskDevice) => {
+    if (!window.confirm(`Remove the approved browser for ${device.name}? They will need approval again next time.`)) return;
+    setBusyDevice(device.id);
+    setDeviceError(null);
+    try {
+      await deleteTaskDevice(device.id);
+      await loadDevices();
+    } catch (err) {
+      setDeviceError((err as Error)?.message || 'Could not remove this device. Check the Firestore rules.');
+    } finally {
+      setBusyDevice(null);
+    }
+  };
+
   const loginCount = members.filter((m) => m.hasLogin).length;
+  const pendingDevices = devices.filter((d) => d.status === 'pending').length;
+  const deviceBadge = (device: TaskDevice) =>
+    device.status === 'approved'
+      ? 'border-[#2f7d4f]/40 bg-[#2f7d4f]/10 text-[#2f7d4f]'
+      : device.status === 'pending'
+        ? 'border-[#b26a00]/40 bg-[#b26a00]/10 text-[#7a4a00]'
+        : 'border-[#c72c2c]/40 bg-[#c72c2c]/10 text-[#c72c2c]';
 
   return (
     <div className="space-y-4">
@@ -137,6 +191,74 @@ export default function MemberDirectoryPanel({ members, onRefresh }: { members: 
           </ul>
         </Notice>
       )}
+
+      <section className="rounded border border-[#cfc9bc] bg-[#ede7da] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-base font-bold text-[#141210]">
+              <ShieldCheck size={16} className="text-[#c94030]" /> Device Approvals for ID Sign-In
+              {pendingDevices > 0 && (
+                <span className="rounded border border-[#b26a00]/40 bg-[#b26a00]/10 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#7a4a00]">
+                  {pendingDevices} waiting
+                </span>
+              )}
+            </h3>
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#3a3530]">
+              Students sign in with only their College ID. The first time they use a new browser, the sign-in waits here. Approve only when you are sure it is the real member. Revoke a browser if a student loses a device or uses a shared computer.
+            </p>
+          </div>
+          <Button type="button" variant="secondary" size="sm" onClick={() => void loadDevices()} disabled={devicesLoading}>
+            <RefreshCw size={13} className={devicesLoading ? 'animate-spin' : ''} /> Refresh Devices
+          </Button>
+        </div>
+
+        {deviceError && <p className="mt-2 font-mono text-[11px] text-[#c72c2c]">{deviceError}</p>}
+
+        {devicesLoading ? (
+          <p className="mt-3 font-mono text-[11px] uppercase tracking-wider text-[#6b6258]">Loading devices...</p>
+        ) : devices.length === 0 ? (
+          <p className="mt-3 text-xs text-[#6b6258]">No browser has tried College ID sign-in yet. When a student signs in for the first time, the browser appears here for approval.</p>
+        ) : (
+          <div className="mt-3 space-y-2">
+            {devices.map((device) => (
+              <div key={device.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#cfc9bc] bg-[#f6f0e7] p-3">
+                <div className="min-w-0">
+                  <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#141210]">
+                    {device.name}
+                    <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider ${deviceBadge(device)}`}>
+                      {device.status === 'approved' ? 'Approved' : device.status === 'pending' ? 'Waiting' : 'Blocked'}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 break-all font-mono text-[11px] text-[#3a3530]">
+                    {device.email || 'No email'} · {device.deviceLabel}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[10px] text-[#6b6258]">
+                    Requested: {device.requestedAt ? device.requestedAt.toLocaleString() : '—'}
+                    {device.lastUsedAt ? ` · Last used: ${device.lastUsedAt.toLocaleString()}` : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {device.status !== 'approved' && (
+                    <Button type="button" size="sm" loading={busyDevice === device.id} disabled={busyDevice === device.id} onClick={() => void handleDeviceStatus(device, 'approved')}>
+                      <Check size={13} /> Approve
+                    </Button>
+                  )}
+                  {device.status === 'pending' && (
+                    <Button type="button" size="sm" variant="secondary" loading={busyDevice === device.id} disabled={busyDevice === device.id} onClick={() => void handleDeviceStatus(device, 'rejected')}>
+                      <X size={13} /> Reject
+                    </Button>
+                  )}
+                  {device.status === 'approved' && (
+                    <Button type="button" size="sm" variant="secondary" loading={busyDevice === device.id} disabled={busyDevice === device.id} onClick={() => void handleDeviceDelete(device)}>
+                      <Trash2 size={13} /> Revoke
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="flex flex-col gap-2 rounded border border-[#cfc9bc] bg-[#ede7da] p-4 sm:flex-row sm:items-center">
         <div className="relative flex-1">

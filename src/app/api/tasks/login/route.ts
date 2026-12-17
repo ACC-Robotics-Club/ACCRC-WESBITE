@@ -1,17 +1,25 @@
 /**
  * POST /api/tasks/login
- * Student sign-in with only their College ID (or Club ID / roll number).
+ * Student sign-in with their College ID (or Club ID / roll number) and a
+ * trusted browser. No password or email is asked from the member.
  *
- * No password or email is asked from the member. The endpoint:
- * 1. Finds the linked login in `taskAccounts` by College ID, Club ID or roll number.
- * 2. If no login exists yet, finds the member in `registrations` by the same ID,
- *    creates the Firebase Auth account + `taskAccounts` link automatically.
+ * 1. Finds the member login in `taskAccounts` by ID, or creates it from the
+ *    membership record (`registrations`) on first use.
+ * 2. Checks that this browser has been approved for this member in `taskDevices`.
+ *    A new browser creates a pending approval request for the admin.
  * 3. Returns a short-lived Firebase custom token that the browser exchanges for
  *    a normal member session.
  *
- * Body: { idNumber: string }
+ * Body: { idNumber: string, deviceToken: string, deviceLabel?: string }
  */
-import { FirestoreAdmin, HttpError, createAuthUser, createCustomToken, findAuthUserByEmail, readServiceAccount } from '@/lib/server/firebaseRest';
+import {
+  FirestoreAdmin,
+  HttpError,
+  createAuthUser,
+  createCustomToken,
+  findAuthUserByEmail,
+  readServiceAccount,
+} from '@/lib/server/firebaseRest';
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
@@ -37,6 +45,17 @@ interface MembershipDoc {
   status?: string;
 }
 
+interface TaskDeviceDoc {
+  uid?: string;
+  memberId?: string;
+  name?: string;
+  email?: string;
+  deviceLabel?: string;
+  status?: 'pending' | 'approved' | 'rejected';
+  requestedAt?: Date;
+  lastUsedAt?: Date;
+}
+
 function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 }
@@ -49,9 +68,17 @@ function isUsableEmail(value: string): boolean {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value) && value.length <= 254;
 }
 
+/** Hashes the browser token with the member uid, so one browser cannot reuse a token for another ID. */
+async function deviceDocId(deviceToken: string, uid: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${deviceToken}:${uid}`));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 export async function POST(request: Request) {
   try {
-    let body: { idNumber?: string } = {};
+    let body: { idNumber?: string; deviceToken?: string; deviceLabel?: string } = {};
     try {
       body = (await request.json()) as typeof body;
     } catch {
@@ -59,7 +86,12 @@ export async function POST(request: Request) {
     }
     const idNumber = String(body.idNumber || '').trim();
     const target = normalizeId(idNumber);
+    const deviceToken = String(body.deviceToken || '').trim();
+    const deviceLabel = String(body.deviceLabel || '').trim().slice(0, 100) || 'Unknown browser';
     if (!target) return json({ ok: false, error: 'Enter your College ID.' }, 400);
+    if (deviceToken.length < 20 || deviceToken.length > 200) {
+      return json({ ok: false, error: 'This browser could not be verified. Reload the login page and try again.' }, 400);
+    }
 
     let account;
     try {
@@ -96,24 +128,29 @@ export async function POST(request: Request) {
     }
 
     let uid = '';
+    let memberName = '';
+    let memberEmail = '';
+    let memberId = '';
+
     if (matchedAccounts.size === 1) {
       const matched = [...matchedAccounts.values()][0];
       uid = String(matched.uid || '');
+      memberName = String(matched.name || '').trim() || 'SKRC Member';
+      memberEmail = String(matched.email || '').trim().toLowerCase();
+      memberId = String(matched.memberId || '');
       if (!uid) {
-        const email = String(matched.email || '').trim().toLowerCase();
-        const authUser = email ? await findAuthUserByEmail(account, email) : null;
+        const authUser = memberEmail ? await findAuthUserByEmail(account, memberEmail) : null;
         uid = authUser?.localId || '';
       }
       if (!uid) {
         // Linked record exists but the Auth user is gone. Recreate it from the stored email.
-        const rawEmail = String(matched.email || '').trim().toLowerCase();
-        const email = isUsableEmail(rawEmail) ? rawEmail : `member-${target}@members.accrcbd.com`;
-        const created = await createAuthUser(account, email, `${crypto.randomUUID()}Aa1!`, String(matched.name || 'SKRC Member'));
+        const email = isUsableEmail(memberEmail) ? memberEmail : `member-${target}@members.accrcbd.com`;
+        const created = await createAuthUser(account, email, `${crypto.randomUUID()}Aa1!`, memberName);
         uid = created.localId;
         await db.setDoc(`taskAccounts/${uid}`, { ...matched, uid, updatedAt: now }, true);
       }
     } else {
-      // 2) No linked login yet: look in the membership records and create the login automatically.
+      // 2) No linked login yet: look in membership records and create the login automatically.
       const registrations = await db.listCollection<MembershipDoc>('registrations', 1000);
       const matches = registrations.filter(({ id, data }) => {
         if (data.type !== 'membership') return false;
@@ -137,14 +174,15 @@ export async function POST(request: Request) {
         );
       }
 
-      const { id: memberId, data: member } = matches[0];
-      const name = String(member.name || '').trim() || 'SKRC Member';
+      const { id: regId, data: member } = matches[0];
+      memberId = regId;
+      memberName = String(member.name || '').trim() || 'SKRC Member';
       const rawEmail = String(member.email || '').trim().toLowerCase();
-      const email = isUsableEmail(rawEmail) ? rawEmail : `member-${target}@members.accrcbd.com`;
+      memberEmail = isUsableEmail(rawEmail) ? rawEmail : `member-${target}@members.accrcbd.com`;
 
-      let authUser = await findAuthUserByEmail(account, email);
+      let authUser = await findAuthUserByEmail(account, memberEmail);
       if (!authUser) {
-        authUser = await createAuthUser(account, email, `${crypto.randomUUID()}Aa1!`, name);
+        authUser = await createAuthUser(account, memberEmail, `${crypto.randomUUID()}Aa1!`, memberName);
       }
       uid = authUser.localId;
 
@@ -152,8 +190,8 @@ export async function POST(request: Request) {
         `taskAccounts/${uid}`,
         {
           uid,
-          email,
-          name,
+          email: memberEmail,
+          name: memberName,
           memberId,
           clubId: String(member.clubId || ''),
           classSection: String(member.classSection || ''),
@@ -164,6 +202,69 @@ export async function POST(request: Request) {
           updatedAt: now,
         },
         true,
+      );
+    }
+
+    // 3) Trusted-device check. The member's ID alone is not enough on a new browser.
+    const deviceId = await deviceDocId(deviceToken, uid);
+    const devicePath = `taskDevices/${deviceId}`;
+    const existingDevice = await db.getDoc<TaskDeviceDoc>(devicePath);
+
+    if (!existingDevice) {
+      await db.setDoc(
+        devicePath,
+        {
+          uid,
+          memberId,
+          name: memberName,
+          email: memberEmail,
+          deviceLabel,
+          status: 'pending',
+          requestedAt: now,
+          lastUsedAt: now,
+        },
+        false,
+      );
+      return json(
+        {
+          ok: false,
+          code: 'device_new',
+          error: 'This is a new browser. Ask the SKRC admin to approve this device from Admin → Task Management → Member Directory → Device Approvals. After approval, press Sign In again.',
+        },
+        403,
+      );
+    }
+
+    if (existingDevice.data.status === 'approved' && existingDevice.data.uid === uid) {
+      await db.setDoc(devicePath, { lastUsedAt: now }, true);
+    } else if (existingDevice.data.status === 'pending') {
+      await db.setDoc(devicePath, { lastUsedAt: now }, true);
+      return json(
+        {
+          ok: false,
+          code: 'device_pending',
+          error: 'This browser is still waiting for admin approval. Ask the SKRC admin to approve it in Admin → Task Management → Member Directory → Device Approvals, then press Sign In again.',
+        },
+        403,
+      );
+    } else if (existingDevice.data.status === 'approved' && existingDevice.data.uid !== uid) {
+      await db.setDoc(devicePath, { uid, memberId, name: memberName, email: memberEmail, deviceLabel, status: 'pending', requestedAt: now, lastUsedAt: now }, true);
+      return json(
+        {
+          ok: false,
+          code: 'device_new',
+          error: 'This browser is linked to another member. Ask the SKRC admin to approve it for your ID in Member Directory → Device Approvals, then press Sign In again.',
+        },
+        403,
+      );
+    } else {
+      return json(
+        {
+          ok: false,
+          code: 'device_blocked',
+          error: 'This browser is not approved for this ID. Ask the SKRC admin to approve it in Admin → Task Management → Member Directory → Device Approvals.',
+        },
+        403,
       );
     }
 

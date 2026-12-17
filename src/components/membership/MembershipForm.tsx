@@ -32,7 +32,7 @@ export function MembershipForm() {
     
     setStatus('loading');
     try {
-      setResult(await registerMember(formData));
+      setResult(await registerMember({ ...formData, house: formData.house as 'MJ' | 'MK' | 'MAR' | 'HR' }));
       setStatus('success');
     } catch (err: any) {
       setStatus('error');

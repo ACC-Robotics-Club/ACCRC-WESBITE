@@ -212,17 +212,27 @@ service cloud.firestore {
       return isAdmin() || isTaskMember() || isSharedTaskViewer();
     }
 
+    // Member ID saved in the caller's taskAccounts link. Used so ID-only logins
+    // can still submit tasks that were assigned by member ID before the login existed.
+    function taskAccountMemberId() {
+      return get(/databases/$(database)/documents/taskAccounts/$(request.auth.uid)).data.memberId;
+    }
+
     function ownsTask(taskId, memberUid) {
       return isTaskMember() && request.auth.uid == memberUid &&
         exists(/databases/$(database)/documents/tasks/$(taskId)) &&
         (get(/databases/$(database)/documents/tasks/$(taskId)).data.assignedMemberUid == request.auth.uid ||
-         get(/databases/$(database)/documents/tasks/$(taskId)).data.assignedMemberEmail == request.auth.token.email);
+         get(/databases/$(database)/documents/tasks/$(taskId)).data.assignedMemberEmail == request.auth.token.email ||
+         (get(/databases/$(database)/documents/tasks/$(taskId)).data.assignedMemberId == taskAccountMemberId() &&
+          taskAccountMemberId() != ''));
     }
 
     function memberTaskUpdate() {
       return isTaskMember() &&
         (resource.data.assignedMemberUid == request.auth.uid ||
-         resource.data.assignedMemberEmail == request.auth.token.email) &&
+         resource.data.assignedMemberEmail == request.auth.token.email ||
+         (resource.data.assignedMemberId == taskAccountMemberId() &&
+          taskAccountMemberId() != '')) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(
           ['status', 'updatedAt', 'startedAt', 'lastSubmittedAt', 'submissionCount']
         ) &&
@@ -254,6 +264,13 @@ service cloud.firestore {
     match /taskAccounts/{uid} {
       allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
       allow write: if isAdmin();
+    }
+
+    // Trusted browsers for College ID sign-in. Only admins can list, approve,
+    // reject or revoke them. The login API writes them with the server service
+    // account after checking the College ID.
+    match /taskDevices/{deviceId} {
+      allow read, write: if isAdmin();
     }
 
     match /taskSettings/{settingId} {

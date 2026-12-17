@@ -20,15 +20,42 @@ function friendlyError(err: unknown): string {
   return (err as Error)?.message || 'Sign in failed. Please try again.';
 }
 
-async function idSignInRequest(idNumber: string): Promise<{ ok: boolean; customToken?: string; error?: string }> {
+const DEVICE_KEY = 'skrc_task_device_v1';
+
+function getDeviceToken(): string {
+  try {
+    let token = window.localStorage.getItem(DEVICE_KEY);
+    if (!token || token.length < 20) {
+      const bytes = new Uint8Array(32);
+      window.crypto.getRandomValues(bytes);
+      token = Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+      window.localStorage.setItem(DEVICE_KEY, token);
+    }
+    return token;
+  } catch {
+    // Private mode without storage: a new token each time simply needs approval again.
+    const bytes = new Uint8Array(32);
+    window.crypto.getRandomValues(bytes);
+    return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+}
+
+function getDeviceLabel(): string {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad|iPod/.test(ua) ? 'iPhone/iPad' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Unknown device';
+  return `${browser} on ${os}`;
+}
+
+async function idSignInRequest(idNumber: string): Promise<{ ok: boolean; customToken?: string; error?: string; code?: string }> {
   const response = await fetch('/api/tasks/login/', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ idNumber }),
+    body: JSON.stringify({ idNumber, deviceToken: getDeviceToken(), deviceLabel: getDeviceLabel() }),
   });
-  const data = (await response.json().catch(() => ({}))) as { ok?: boolean; customToken?: string; error?: string };
+  const data = (await response.json().catch(() => ({}))) as { ok?: boolean; customToken?: string; error?: string; code?: string };
   if (!response.ok || !data.ok) {
-    return { ok: false, error: data.error || 'Sign in failed. Please try again.' };
+    return { ok: false, error: data.error || 'Sign in failed. Please try again.', code: data.code };
   }
   return { ok: true, customToken: data.customToken };
 }
@@ -68,6 +95,7 @@ export default function MemberLogin() {
       const result = await idSignInRequest(value);
       if (!result.ok || !result.customToken) {
         setError(result.error || 'Could not sign in with this ID.');
+        if (result.code === 'device_new' || result.code === 'device_pending') setNotice('After the admin approves this browser, press Sign In again.');
         return;
       }
       await signInWithCustomToken(auth, result.customToken);
@@ -141,7 +169,7 @@ export default function MemberLogin() {
 
             <div className="flex items-start gap-2 rounded border border-[#cfc9bc] bg-[#f6f0e7] p-3 text-[11px] leading-relaxed text-[#3a3530]">
               <IdCard size={14} className="mt-0.5 shrink-0 text-[#c94030]" aria-hidden />
-              <span>Enter the College ID (or Club ID) saved in your SKRC membership record. No password is needed.</span>
+              <span>Enter the College ID (or Club ID) saved in your SKRC membership record. No password is needed. The first time you use a new browser, the admin must approve it once.</span>
             </div>
 
             <Input

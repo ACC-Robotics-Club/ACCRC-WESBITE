@@ -67,7 +67,7 @@ function parseInput(raw: Record<string, unknown>): RegistrationInput | string {
     const value = typeof raw[key] === 'string' ? (raw[key] as string).trim() : '';
     if (!value) return 'Please fill in every field.';
     if (value.length > LIMITS[key]) return `That ${key} is too long.`;
-    input[key] = value as RegistrationInput[typeof key];
+    (input as unknown as Record<string, string>)[key] = value;
   }
   input.email = input.email.toLowerCase();
   if (!['MJ', 'MK', 'MAR', 'HR'].includes(input.house)) return 'Please select a valid house.';
