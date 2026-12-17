@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react';
 import { KeyRound, Mail, RefreshCw, Search, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Notice, inputClass, selectClass } from '@/components/tasks/TaskUI';
+import { doc, updateDoc } from 'firebase/firestore';
+import { db } from '@/lib/firebase';
 import { auth } from '@/lib/firebaseAuth';
 import { emailShell, escapeHtml, sendClubEmail } from '@/lib/clubEmail';
 import { getTaskAccounts, type MemberRecord } from '@/lib/taskSystem';
@@ -91,8 +93,11 @@ export default function MemberDirectoryPanel({ members, onRefresh }: { members: 
 
   const handleEmailLogins = async () => {
     const ids = selected.length ? selected : undefined;
-    const label = selected.length ? `${selected.length} selected member(s)` : `all ${members.length} accepted member(s)`;
-    if (!window.confirm(`Create a new random password for ${label} and email the login details to each member?\n\nThis replaces any old password for those members.`)) return;
+    const batchSize = 15;
+    const label = selected.length
+      ? `${selected.length} selected member(s)`
+      : `the next ${batchSize} member(s) who have not received a login email yet`;
+    if (!window.confirm(`Create a new random password for ${label} and email the login details?\n\nThis replaces the old password only for the members emailed now.`)) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -105,15 +110,20 @@ export default function MemberDirectoryPanel({ members, onRefresh }: { members: 
       const response = await fetch('/api/tasks/members/credentials/', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ memberIds: ids }),
+        body: JSON.stringify({ memberIds: ids, limit: batchSize }),
       });
       const data = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
-        credentials?: Array<{ name: string; email: string; clubId: string; password: string }>;
+        credentials?: Array<{ uid: string; name: string; email: string; clubId: string; password: string }>;
         failures?: Array<{ name: string; email: string; problem: string }>;
+        remaining?: number;
       };
       if (!response.ok || !data.credentials) throw new Error(data.error || `Request failed (${response.status}).`);
+      if (data.credentials.length === 0 && (data.failures || []).length === 0) {
+        setNotice('All members have already received their login email. Select specific members if you want to send them a new password.');
+        return;
+      }
 
       let sent = 0;
       const mailProblems: string[] = [];
@@ -134,10 +144,19 @@ ${item.clubId ? `<tr><td style="color:#6b6258">Club ID</td><td>${escapeHtml(item
           subject: 'Your SKRC Task Management login details',
           html: emailShell('SKRC TASK MANAGEMENT', 'Your member login', bodyHtml),
         });
-        if (result.sent) sent += 1;
-        else mailProblems.push(`${item.email}: ${result.problem || 'email failed'}`);
+        if (result.sent) {
+          sent += 1;
+          // Mark this member as emailed so the next batch skips them.
+          try {
+            await updateDoc(doc(db, 'taskAccounts', item.uid), { loginEmailedAt: new Date() });
+          } catch {
+            console.warn('Could not mark login email as sent for', item.email);
+          }
+        } else {
+          mailProblems.push(`${item.email}: ${result.problem || 'email failed'}`);
+        }
         setLoginProgress(`${sent + mailProblems.length}/${total}`);
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await new Promise((resolve) => setTimeout(resolve, 500));
       }
 
       const failedCreates = data.failures || [];
@@ -147,7 +166,17 @@ ${item.clubId ? `<tr><td style="color:#6b6258">Club ID</td><td>${escapeHtml(item
             [...mailProblems, ...failedCreates.map((f) => `${f.email}: ${f.problem}`)].join(' · '),
         );
       }
-      if (sent > 0) setNotice(`Sent ${sent} login email(s) from ${total} member login(s). Password list: share member-logins.csv only if you run the local script.`);
+      if (sent > 0) {
+        const remaining = data.remaining || 0;
+        setNotice(
+          `Sent ${sent} login email(s). ` +
+            (ids
+              ? 'Selected members updated.'
+              : remaining > 0
+                ? `${remaining} member(s) are still waiting. Press the button again later (for example tomorrow) to send the next ${batchSize}.`
+                : 'Every member has now received a login email.'),
+        );
+      }
       await onRefresh();
     } catch (err) {
       setError((err as Error)?.message || 'Could not email member logins.');
@@ -184,7 +213,7 @@ ${item.clubId ? `<tr><td style="color:#6b6258">Club ID</td><td>${escapeHtml(item
               <RefreshCw size={13} /> Refresh
             </Button>
             <Button type="button" size="sm" variant="secondary" loading={busy && !loginProgress} disabled={busy || members.length === 0} onClick={() => void handleEmailLogins()}>
-              <Mail size={13} /> {loginProgress ? `Emailing ${loginProgress}` : selected.length ? `Email Login Details (${selected.length})` : 'Email Login Details to All'}
+              <Mail size={13} /> {loginProgress ? `Emailing ${loginProgress}` : selected.length ? `Email Login Details (${selected.length})` : 'Email Next 15'}
             </Button>
             <Button type="button" size="sm" loading={busy} disabled={busy || members.length === 0} onClick={() => void handleProvision()}>
               <UserPlus size={13} /> {selected.length ? `Create Logins (${selected.length})` : 'Create Logins for All'}
@@ -193,7 +222,7 @@ ${item.clubId ? `<tr><td style="color:#6b6258">Club ID</td><td>${escapeHtml(item
         </div>
         <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-[#6b6258]">
           <KeyRound size={13} className="mt-0.5 shrink-0" />
-          Members sign in at /member/login/ with their registered email and a password. "Email Login Details" gives each selected member (or all member logins) a new random password and emails it to them from your browser. "Create Logins" creates a login for members without one and sends a Firebase email to set their own password.
+          Members sign in at /member/login/ with their registered email and a password. "Email Next 15" gives the next 15 members without an email a new random password and emails it from your browser. Press it again later for the next 15; members already emailed are skipped. Select members to email only them. "Create Logins" creates a login for members without one and sends a Firebase email to set their own password.
         </p>
       </div>
 

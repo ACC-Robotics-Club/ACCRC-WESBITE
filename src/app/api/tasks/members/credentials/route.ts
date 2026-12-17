@@ -5,7 +5,10 @@
  * their login details through EmailJS. Passwords are never stored or logged
  * on the server.
  *
- * Body: { memberIds?: string[] }  (omit to do every accepted member)
+ * Body: { memberIds?: string[], limit?: number }
+ * Without memberIds, only members who have not received a login email yet are
+ * handled, up to `limit` (default 15), so EmailJS is not flooded. Each sent
+ * email is recorded in taskAccounts/{uid}.loginEmailedAt by the browser.
  */
 import {
   FirestoreAdmin,
@@ -31,11 +34,18 @@ interface MembershipDoc {
 }
 
 interface Credential {
+  uid: string;
   memberId: string;
   name: string;
   email: string;
   clubId: string;
   password: string;
+}
+
+interface TaskAccountDoc {
+  email?: string;
+  uid?: string;
+  loginEmailedAt?: unknown;
 }
 
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
@@ -58,30 +68,45 @@ export async function POST(request: Request) {
     const account = readServiceAccount();
     const db = new FirestoreAdmin(account);
 
-    let body: { memberIds?: string[] } = {};
+    let body: { memberIds?: string[]; limit?: number } = {};
     try {
-      body = (await request.json()) as { memberIds?: string[] };
+      body = (await request.json()) as { memberIds?: string[]; limit?: number };
     } catch {
       body = {};
     }
     const onlyIds = Array.isArray(body.memberIds) && body.memberIds.length ? new Set(body.memberIds) : null;
+    const limit = Math.min(50, Math.max(1, Number(body.limit) || 15));
 
-    const memberships = await db.queryField<MembershipDoc>('registrations', 'type', 'membership');
+    const [memberships, existingAccounts] = await Promise.all([
+      db.queryField<MembershipDoc>('registrations', 'type', 'membership'),
+      db.listCollection<TaskAccountDoc>('taskAccounts', 1000),
+    ]);
+    const emailedEmails = new Set<string>();
+    for (const { data } of existingAccounts) {
+      if (data.email && data.loginEmailedAt) emailedEmails.add(data.email.toLowerCase());
+    }
+
     const byEmail = new Map<string, { memberId: string; data: MembershipDoc }>();
     for (const { id, data } of memberships) {
       if (data.status === 'rejected') continue;
       if (onlyIds && !onlyIds.has(id)) continue;
       const email = (data.email || '').trim().toLowerCase();
       if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) continue;
+      if (!onlyIds && emailedEmails.has(email)) continue;
       const existing = byEmail.get(email);
       if (!existing || (!existing.data.clubId && data.clubId)) byEmail.set(email, { memberId: id, data });
     }
+
+    const allPending = [...byEmail.keys()];
+    const chosenEmails = onlyIds ? allPending : allPending.slice(0, limit);
+    const remaining = onlyIds ? 0 : Math.max(0, allPending.length - chosenEmails.length);
 
     const now = new Date();
     const credentials: Credential[] = [];
     const failures: Array<{ name: string; email: string; problem: string }> = [];
 
-    for (const [email, { memberId, data }] of byEmail) {
+    for (const email of chosenEmails) {
+      const { memberId, data } = byEmail.get(email)!;
       const name = (data.name || '').trim() || 'SKRC Member';
       try {
         const password = makePassword();
@@ -115,13 +140,13 @@ export async function POST(request: Request) {
           },
           true,
         );
-        credentials.push({ memberId, name, email, clubId: data.clubId || '', password });
+        credentials.push({ uid, memberId, name, email, clubId: data.clubId || '', password });
       } catch (error) {
         failures.push({ name, email, problem: (error as Error)?.message || 'Could not create the login.' });
       }
     }
 
-    return json({ ok: true, credentials, failures });
+    return json({ ok: true, credentials, failures, remaining });
   } catch (error) {
     if (error instanceof HttpError) return json({ ok: false, error: error.message }, error.status);
     console.error('Member login credential generation failed.', error);
