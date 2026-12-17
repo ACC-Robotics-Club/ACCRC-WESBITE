@@ -46,3 +46,6 @@ __fbprobe.html
 lint-results.txt
 
 .vercel
+
+# local member login export (contains passwords)
+/member-logins.csv

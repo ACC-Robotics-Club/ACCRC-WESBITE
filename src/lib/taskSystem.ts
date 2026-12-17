@@ -233,58 +233,6 @@ export async function getTaskAccounts(): Promise<Array<{ uid: string; email: str
   }));
 }
 
-/* ─── Trusted browsers for College ID sign-in ─── */
-
-export interface TaskDevice {
-  id: string;
-  uid: string;
-  memberId: string;
-  name: string;
-  email: string;
-  deviceLabel: string;
-  status: 'pending' | 'approved' | 'rejected';
-  requestedAt?: Date;
-  lastUsedAt?: Date;
-}
-
-const toDateOrUndefined = (value: unknown): Date | undefined => {
-  if (!value) return undefined;
-  if (value instanceof Date) return value;
-  if (typeof value === 'object' && value !== null && 'toDate' in value && typeof (value as { toDate: () => Date }).toDate === 'function') {
-    return (value as { toDate: () => Date }).toDate();
-  }
-  return undefined;
-};
-
-export async function getTaskDevices(): Promise<TaskDevice[]> {
-  const snap = await getDocs(collection(db, 'taskDevices'));
-  const order: Record<TaskDevice['status'], number> = { pending: 0, approved: 1, rejected: 2 };
-  return snap.docs
-    .map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        uid: String(data.uid || ''),
-        memberId: String(data.memberId || ''),
-        name: String(data.name || 'Unknown member'),
-        email: String(data.email || ''),
-        deviceLabel: String(data.deviceLabel || 'Unknown browser'),
-        status: data.status === 'approved' ? 'approved' : data.status === 'rejected' ? 'rejected' : 'pending',
-        requestedAt: toDateOrUndefined(data.requestedAt),
-        lastUsedAt: toDateOrUndefined(data.lastUsedAt),
-      } as TaskDevice;
-    })
-    .sort((a, b) => order[a.status] - order[b.status] || (b.requestedAt?.getTime() || 0) - (a.requestedAt?.getTime() || 0));
-}
-
-export async function setTaskDeviceStatus(deviceId: string, status: TaskDevice['status']): Promise<void> {
-  await updateDoc(doc(db, 'taskDevices', deviceId), { status, updatedAt: new Date() });
-}
-
-export async function deleteTaskDevice(deviceId: string): Promise<void> {
-  await deleteDoc(doc(db, 'taskDevices', deviceId));
-}
-
 /* ─── Settings ─── */
 
 export async function getTaskSettings(): Promise<TaskSettings> {

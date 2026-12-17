@@ -266,13 +266,6 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Trusted browsers for College ID sign-in. Only admins can list, approve,
-    // reject or revoke them. The login API writes them with the server service
-    // account after checking the College ID.
-    match /taskDevices/{deviceId} {
-      allow read, write: if isAdmin();
-    }
-
     match /taskSettings/{settingId} {
       allow read: if isTaskUser();
       allow write: if isAdmin();
